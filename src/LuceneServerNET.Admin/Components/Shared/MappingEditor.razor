@@ -1,103 +1,154 @@
-@* Editor for index fields (name, type, index, store, primary). Used for "create index" and the import wizard. *@
+@* Editor for index fields (name, type, index, store, primary). Used for "create index", the import wizard and import jobs.
+   Calm rows (inline inputs framed on hover/focus), bulk header checkboxes, filter and optional change markers. *@
 
-<MudSimpleTable Dense="true" Hover="true" Outlined="true">
-    <thead>
-        <tr>
-            @if (ShowColumns)
-            {
-                <th>Column</th>
-                <th>Import</th>
-            }
-            <th>Field</th>
-            <th>Type</th>
-            <th>Indexed</th>
-            <th>Stored</th>
-            <th>
-                <MudTooltip Text="Primary fields are searched when the query does not name a field">Primary</MudTooltip>
-            </th>
-            @if (!ReadOnlyTypes)
-            {
-                <th></th>
-            }
-        </tr>
-    </thead>
-    <tbody>
-        @foreach (var field in Mapping.Fields)
+@if (ShowToolbar)
+{
+    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Class="mb-2" Wrap="Wrap.Wrap">
+        <MudTextField T="string" @bind-Value="_filter" Immediate="true" Placeholder="@(ShowColumns ? "Filter columns / fields" : "Filter fields")" Variant="Variant.Outlined" Margin="Margin.Dense"
+                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" Clearable="true" Style="max-width:260px" />
+        @if (ShowColumns)
         {
-            <tr style="@(field.Skip ? "opacity:.45" : "")">
+            <MudSwitch T="bool" @bind-Value="_onlyImported" Label="Only imported" Color="Color.Primary" Size="Size.Small" />
+        }
+        @if (ChangeOf is not null)
+        {
+            <MudSwitch T="bool" @bind-Value="_onlyChanged" Label="Only changed" Color="Color.Primary" Size="Size.Small" />
+        }
+        <MudText Typo="Typo.caption" Class="muted">
+            @(ShowColumns ? $"{Mapping.Fields.Count(f => !f.Skip)} of {Mapping.Fields.Count} imported" : $"{Mapping.Fields.Count} fields")@(ChangeOf is not null ? $" · {Mapping.Fields.Count(f => ChangeOf(f) is not null)} changed" : "")
+        </MudText>
+    </MudStack>
+}
+
+<div class="map-wrap">
+    <table class="map">
+        <thead>
+            <tr>
                 @if (ShowColumns)
                 {
-                    @if (field.IsTemplate)
+                    <th class="c">
+                        <MudTooltip Text="Import all shown">
+                            <MudCheckBox T="bool?" TriState="true" Value="All(f => !f.Skip)" ValueChanged="_ => SetAll((f, on) => f.Skip = !on, f => !f.Skip)" Size="Size.Small" Dense="true" />
+                        </MudTooltip>
+                    </th>
+                    <th>Column</th>
+                }
+                <th>Field</th>
+                <th style="width:150px">Type</th>
+                <th class="c">
+                    Indexed
+                    @if (!ReadOnlyTypes)
                     {
-                        <td style="min-width:260px">
-                            <MudTextField T="string" Value="field.Template" ValueChanged="v => { field.Template = v ?? String.Empty; Changed(); }" Margin="Margin.Dense" Variant="Variant.Outlined"
-                                          Placeholder="{COLUMN} text {COLUMN2}" Class="mono" Immediate="true" DebounceInterval="300"
-                                          Error="@(UnknownPlaceholders(field).Any())" ErrorText="@($"Unknown: {String.Join(", ", UnknownPlaceholders(field))}")" />
+                        <br />
+                        <MudCheckBox T="bool?" TriState="true" Value="All(f => f.Index)" ValueChanged="_ => SetAll((f, on) => f.Index = on, f => f.Index)" Size="Size.Small" Dense="true" />
+                    }
+                </th>
+                <th class="c">
+                    Stored
+                    @if (!ReadOnlyTypes)
+                    {
+                        <br />
+                        <MudCheckBox T="bool?" TriState="true" Value="All(f => f.Store)" ValueChanged="_ => SetAll((f, on) => f.Store = on, f => f.Store)" Size="Size.Small" Dense="true" />
+                    }
+                </th>
+                <th class="c">
+                    <MudTooltip Text="Primary fields are searched when the query does not name a field">
+                        Primary <MudIcon Icon="@Icons.Material.Outlined.Info" Style="font-size:13px;vertical-align:-2px" />
+                    </MudTooltip>
+                </th>
+                <th style="width:64px"></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var field in Visible)
+            {
+                var change = ChangeOf?.Invoke(field);
+                <tr class="@(field.Skip ? "skip" : "")" @key="field">
+                    @if (ShowColumns)
+                    {
+                        <td class="c"><MudCheckBox T="bool" Value="!field.Skip" ValueChanged="v => { field.Skip = !v; Changed(); }" Size="Size.Small" Dense="true" /></td>
+                        <td class="dim" style="min-width:180px">
+                            @if (field.IsTemplate)
+                            {
+                                <div class="inline mono">
+                                    <MudTextField T="string" Value="field.Template" ValueChanged="v => { field.Template = v ?? String.Empty; Changed(); }" Variant="Variant.Text" Underline="false"
+                                                  Margin="Margin.Dense" Placeholder="{COLUMN} text {COLUMN2}" Immediate="true" DebounceInterval="300"
+                                                  Adornment="Adornment.Start" AdornmentText="ƒ"
+                                                  Error="@(UnknownPlaceholders(field).Any())" ErrorText="@($"Unknown: {String.Join(", ", UnknownPlaceholders(field))}")" />
+                                </div>
+                            }
+                            else
+                            {
+                                <span class="col-name">@field.Column</span>
+                            }
                         </td>
                     }
-                    else
-                    {
-                        <td class="mono">@field.Column</td>
-                    }
-                    <td><MudCheckBox T="bool" Value="!field.Skip" ValueChanged="v => { field.Skip = !v; Changed(); }" Dense="true" /></td>
-                }
-                <td style="min-width:160px">
-                    @if (ReadOnlyTypes)
-                    {
-                        <MudSelect T="string" Value="field.Name" ValueChanged="v => { field.Name = v; ApplyExisting(field); Changed(); }" Dense="true" Margin="Margin.Dense" Variant="Variant.Outlined">
-                            @foreach (var existing in ExistingFields)
+                    <td class="dim" style="min-width:180px">
+                        <div class="inline">
+                            @if (ReadOnlyTypes)
                             {
-                                <MudSelectItem Value="existing.Name">@existing.Name</MudSelectItem>
+                                <MudSelect T="string" Value="field.Name" ValueChanged="v => { field.Name = v; ApplyExisting(field); Changed(); }" Variant="Variant.Text" Underline="false" Margin="Margin.Dense" Dense="true">
+                                    @foreach (var existing in ExistingFields)
+                                    {
+                                        <MudSelectItem Value="existing.Name">@existing.Name</MudSelectItem>
+                                    }
+                                </MudSelect>
                             }
-                        </MudSelect>
-                    }
-                    else
-                    {
-                        <MudTextField T="string" Value="field.Name" ValueChanged="v => { field.Name = v; Changed(); }" Margin="Margin.Dense" Variant="Variant.Outlined"
-                                      Error="@(!IsValidName(field.Name))" ErrorText="Required, must not start with '_'" />
-                    }
-                </td>
-                <td>
-                    @if (ReadOnlyTypes)
-                    {
-                        <MudText Typo="Typo.body2">@field.FieldType</MudText>
-                    }
-                    else
-                    {
-                        <MudSelect T="string" Value="field.FieldType" ValueChanged="v => { field.FieldType = v; Changed(); }" Dense="true" Margin="Margin.Dense" Variant="Variant.Outlined">
-                            @foreach (var type in FieldTypeOptions)
+                            else
                             {
-                                <MudSelectItem Value="type">@type</MudSelectItem>
+                                <MudTextField T="string" Value="field.Name" ValueChanged="v => { field.Name = v; Changed(); }" Variant="Variant.Text" Underline="false" Margin="Margin.Dense"
+                                              Immediate="true" DebounceInterval="300" Error="@(!IsValidName(field.Name))" ErrorText="Required, must not start with '_'" />
                             }
-                        </MudSelect>
-                    }
-                </td>
-                <td><MudCheckBox T="bool" Value="field.Index" ValueChanged="v => { field.Index = v; Changed(); }" Disabled="ReadOnlyTypes" Dense="true" /></td>
-                <td><MudCheckBox T="bool" Value="field.Store" ValueChanged="v => { field.Store = v; Changed(); }" Disabled="ReadOnlyTypes" Dense="true" /></td>
-                <td><MudCheckBox T="bool" Value="field.Primary" ValueChanged="v => { field.Primary = v; Changed(); }" Disabled="ReadOnlyTypes" Dense="true" /></td>
-                @if (!ShowColumns && !ReadOnlyTypes)
-                {
-                    <td><MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" OnClick="() => { Mapping.Fields.Remove(field); Changed(); }" aria-label="Remove field" /></td>
-                }
-                @if (ShowColumns && !ReadOnlyTypes)
-                {
-                    <td>
-                        @if (field.IsTemplate)
+                        </div>
+                    </td>
+                    <td class="dim">
+                        @if (ReadOnlyTypes)
                         {
-                            <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" OnClick="() => { Mapping.Fields.Remove(field); Changed(); }" aria-label="Remove template field" />
+                            <span class="type-label">@field.FieldType</span>
+                        }
+                        else
+                        {
+                            <div class="inline">
+                                <MudSelect T="string" Value="field.FieldType" ValueChanged="v => { field.FieldType = v; Changed(); }" Variant="Variant.Text" Underline="false" Margin="Margin.Dense" Dense="true">
+                                    @foreach (var type in FieldTypeOptions)
+                                    {
+                                        <MudSelectItem Value="type"><span class="type-label">@type</span></MudSelectItem>
+                                    }
+                                </MudSelect>
+                            </div>
                         }
                     </td>
-                }
-            </tr>
-        }
-    </tbody>
-</MudSimpleTable>
+                    <td class="c dim"><MudCheckBox T="bool" Value="field.Index" ValueChanged="v => { field.Index = v; Changed(); }" Disabled="ReadOnlyTypes" Size="Size.Small" Dense="true" /></td>
+                    <td class="c dim"><MudCheckBox T="bool" Value="field.Store" ValueChanged="v => { field.Store = v; Changed(); }" Disabled="ReadOnlyTypes" Size="Size.Small" Dense="true" /></td>
+                    <td class="c dim"><MudCheckBox T="bool" Value="field.Primary" ValueChanged="v => { field.Primary = v; Changed(); }" Disabled="ReadOnlyTypes" Size="Size.Small" Dense="true" /></td>
+                    <td>
+                        <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px">
+                            @if (change is not null)
+                            {
+                                <MudTooltip Text="@change"><span class="chg"></span></MudTooltip>
+                            }
+                            @if (!ReadOnlyTypes && (!ShowColumns || field.IsTemplate))
+                            {
+                                <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" OnClick="() => { Mapping.Fields.Remove(field); Changed(); }"
+                                               aria-label="@(field.IsTemplate ? "Remove template field" : "Remove field")" />
+                            }
+                        </div>
+                    </td>
+                </tr>
+            }
+            @if (!Visible.Any())
+            {
+                <tr><td colspan="9" class="muted" style="text-align:center;padding:16px">@(Mapping.Fields.Count == 0 ? "No fields." : "No fields match the filter.")</td></tr>
+            }
+        </tbody>
+    </table>
+</div>
 
 @if (ShowColumns && !ReadOnlyTypes)
 {
     <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-2" Wrap="Wrap.Wrap">
-        <MudButton StartIcon="@Icons.Material.Filled.Add" Variant="Variant.Text" OnClick="AddTemplateField">Add template field</MudButton>
-        <MudText Typo="Typo.caption">a field built from columns, e.g. <span class="mono">{PLZ} {ORT} {STR} {HNR}</span>@(ShowVariables ? ", variables {@metaid}, {@category}" : "")</MudText>
+        <MudButton StartIcon="@Icons.Material.Filled.Add" Variant="Variant.Text" Size="Size.Small" OnClick="AddTemplateField">Add template field</MudButton>
+        <MudText Typo="Typo.caption" Class="muted">a field built from columns, e.g. <span class="mono">{PLZ} {ORT} {STR} {HNR}</span>@(ShowVariables ? ", variables {@metaid}, {@category}" : "")</MudText>
     </MudStack>
     @if (Mapping.Fields.Any(f => f.IsTemplate))
     {
@@ -123,7 +174,7 @@
 
 @if (!ShowColumns && !ReadOnlyTypes)
 {
-    <MudButton Class="mt-2" StartIcon="@Icons.Material.Filled.Add" Variant="Variant.Text" OnClick="AddField">Add field</MudButton>
+    <MudButton Class="mt-2" StartIcon="@Icons.Material.Filled.Add" Variant="Variant.Text" Size="Size.Small" OnClick="AddField">Add field</MudButton>
 }
 
 @code {
@@ -144,6 +195,38 @@
 
     /// <summary>Template variables {@metaid}, {@category} are available (import jobs).</summary>
     [Parameter] public bool ShowVariables { get; set; }
+
+    /// <summary>What changed in a field since it was loaded (null = unchanged); shows change markers and the "only changed" filter.</summary>
+    [Parameter] public Func<InferredField, string?>? ChangeOf { get; set; }
+
+    private string? _filter;
+    private bool _onlyImported, _onlyChanged;
+
+    private bool ShowToolbar => ShowColumns || Mapping.Fields.Count > 8;
+
+    private IEnumerable<InferredField> Visible => Mapping.Fields.Where(f =>
+        (String.IsNullOrWhiteSpace(_filter)
+            || f.Column.Contains(_filter, StringComparison.OrdinalIgnoreCase)
+            || f.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase))
+        && (!_onlyImported || !f.Skip)
+        && (!_onlyChanged || ChangeOf?.Invoke(f) is not null));
+
+    private bool? All(Func<InferredField, bool> predicate)
+    {
+        var visible = Visible.ToList();
+        if (visible.Count == 0) return false;
+        var count = visible.Count(predicate);
+        return count == visible.Count ? true : count == 0 ? false : null;
+    }
+
+    /// <summary>Header checkbox: all on → all off, otherwise → all on (only the rows the filter shows).</summary>
+    private void SetAll(Action<InferredField, bool> set, Func<InferredField, bool> isOn)
+    {
+        var visible = Visible.ToList();
+        var on = !visible.All(isOn);
+        foreach (var field in visible) set(field, on);
+        Changed();
+    }
 
     private IEnumerable<string> UnknownPlaceholders(InferredField field)
         => Columns.Count == 0 ? [] : FieldTemplate.UnknownPlaceholders(field.Template, Columns, ShowVariables ? null : []);

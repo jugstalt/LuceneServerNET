@@ -1,7 +1,8 @@
 @page "/jobs/new"
 @page "/jobs/{JobId:long}"
+@using System.Text.Json
 @using LuceneServerNET.Admin.Services.Repository
-@implements IDisposable
+@implements IAsyncDisposable
 @inject IAdminRepositoryService Repository
 @inject ImportJobRunner Runner
 @inject JobWebhook Webhook
@@ -12,46 +13,78 @@
 @inject IDialogService DialogService
 @inject NavigationManager Navigation
 @inject AuthenticationStateProvider Authentication
+@inject IJSRuntime JS
 
-<PageTitle>@(_job.Id == 0 ? "New import job" : _job.Name) · LuceneServer.NET Admin</PageTitle>
+<PageTitle>@(IsNew ? "New import job" : _job.Name) · LuceneServer.NET Admin</PageTitle>
 
-<MudBreadcrumbs Items="@([new BreadcrumbItem("Import jobs", "jobs"), new BreadcrumbItem(_job.Id == 0 ? "New" : _job.Name, null, disabled: true)])" Class="px-0 pt-0" />
+<NavigationLock ConfirmExternalNavigation="Dirty" OnBeforeInternalNavigation="ConfirmLeaveAsync" />
 
-<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-4">
-    <MudText Typo="Typo.h4">@(_job.Id == 0 ? "New import job" : _job.Name)</MudText>
-    <MudSpacer />
-    @if (_job.Id == 0)
-    {
-        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.FileOpen" Href="jobs/import-gview">Import gView configuration</MudButton>
-    }
-    @if (_job.Id != 0)
-    {
-        @if (Runner.IsRunning(_job.Id))
+@* ---- header: title, status, actions (sticky) ---- *@
+<div style="position:sticky;top:48px;z-index:20;margin:-20px -28px 16px;padding:12px 28px;background:var(--mud-palette-background);border-bottom:1px solid var(--mud-palette-lines-default)">
+    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+        <div>
+            <MudText Typo="Typo.caption" Class="muted"><a href="jobs" style="color:inherit">Import jobs</a>@(IsNew ? "" : $" / {_job.Instance}")</MudText>
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                <MudText Typo="Typo.h4">@(IsNew ? "New import job" : _job.Name)</MudText>
+                @if (!IsNew && !_job.Enabled)
+                {
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">disabled</MudChip>
+                }
+                @if (!IsNew && Runner.IsRunning(_job.Id))
+                {
+                    <MudChip T="string" Size="Size.Small" Color="Color.Info" Icon="@Icons.Material.Filled.Sync">@(Runner.IsQueued(_job.Id) ? "running, 1 queued" : "running")</MudChip>
+                }
+            </MudStack>
+        </div>
+        <MudSpacer />
+        @if (IsNew)
         {
-            @if (Runner.IsQueued(_job.Id))
+            <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.FileOpen" Href="jobs/import-gview">Import gView configuration</MudButton>
+        }
+        @if (Dirty)
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="mr-1">
+                <span class="chg"></span>
+                <MudText Typo="Typo.body2">Unsaved changes</MudText>
+            </MudStack>
+            @if (!IsNew)
             {
-                <MudChip T="string" Size="Size.Small" Color="Color.Info">one more run queued</MudChip>
+                <MudButton Variant="Variant.Text" OnClick="DiscardAsync">Discard</MudButton>
             }
-            <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Stop" OnClick="() => Runner.Cancel(_job.Id)">Cancel run</MudButton>
         }
-        else
+        @if (Dirty || IsNew)
         {
-            <MudTooltip Text="Reads and converts all rows, sends nothing to the server: shows how long the source takes">
-                <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Speed" OnClick="DryRunAsync" Disabled="_dirty">Dry run</MudButton>
+            <MudTooltip Text="Ctrl+S">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" StartIcon="@Icons.Material.Filled.Save" OnClick="SaveAsync">Save</MudButton>
             </MudTooltip>
-            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.PlayArrow" OnClick="RunNowAsync" Disabled="_dirty">Run now</MudButton>
         }
-        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="DeleteAsync">Delete</MudButton>
+        @if (!IsNew)
+        {
+            @if (Runner.IsRunning(_job.Id))
+            {
+                <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Stop" OnClick="() => Runner.Cancel(_job.Id)">Cancel run</MudButton>
+            }
+            else if (Dirty)
+            {
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.PlayArrow" OnClick="SaveAndRunAsync">Save &amp; run</MudButton>
+            }
+            else
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" StartIcon="@Icons.Material.Filled.PlayArrow" OnClick="RunNowAsync">Run now</MudButton>
+            }
+            <MudMenu Icon="@Icons.Material.Filled.MoreVert" Size="Size.Small" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" aria-label="More actions">
+                <MudMenuItem Icon="@Icons.Material.Outlined.Speed" OnClick="DryRunAsync" Disabled="@(Dirty || Runner.IsRunning(_job.Id))">Dry run (reads the source, sends nothing)</MudMenuItem>
+                <MudDivider />
+                <MudMenuItem Icon="@Icons.Material.Outlined.Delete" IconColor="Color.Error" OnClick="DeleteAsync">Delete job…</MudMenuItem>
+            </MudMenu>
+        }
+    </MudStack>
+    @if (!IsNew && Runner.GetProgress(_job.Id) is { } progress)
+    {
+        <MudProgressLinear Color="Color.Info" Value="@(progress.Percent ?? 0)" Indeterminate="@(progress.Percent is null)" Class="mt-2" />
+        <MudText Typo="Typo.caption" Class="muted">@progress.Text</MudText>
     }
-</MudStack>
-
-@if (_job.Id != 0 && Runner.GetProgress(_job.Id) is { } progress)
-{
-    <MudPaper Class="pa-3 mb-4" Outlined="true">
-        <MudText Typo="Typo.body2" Class="mb-1"><b>Running:</b> @progress.Text</MudText>
-        <MudProgressLinear Color="Color.Info" Value="@(progress.Percent ?? 0)" Indeterminate="@(progress.Percent is null)" />
-    </MudPaper>
-}
+</div>
 
 @if (_loading)
 {
@@ -59,251 +92,420 @@
 }
 else
 {
-    <MudPaper Class="pa-4 mb-4" Outlined="true">
-        <MudText Typo="Typo.h6" Class="mb-2">1. Job</MudText>
-        <MudGrid>
-            <MudItem xs="12" sm="4"><MudTextField @bind-Value="_job.Name" Label="Job name" Variant="Variant.Outlined" Immediate="true" OnKeyUp="MarkDirty" /></MudItem>
-            <MudItem xs="12" sm="4">
-                <MudSelect T="string" Value="_job.Instance" ValueChanged="v => { _job.Instance = v; MarkDirty(); }" Label="Target instance" Variant="Variant.Outlined">
-                    @foreach (var instance in _instances)
-                    {
-                        <MudSelectItem Value="instance.Name">@instance.Name</MudSelectItem>
-                    }
-                </MudSelect>
-            </MudItem>
-            <MudItem xs="12" sm="2">
-                <MudSelect T="LuceneServerNET.Core.Phonetics.Algorithm" Value="_settings.Phonetics" ValueChanged="v => { _settings.Phonetics = v; MarkDirty(); }"
-                           Label="Phonetics of the primary fields" Variant="Variant.Outlined">
-                    @foreach (var algorithm in Enum.GetValues<LuceneServerNET.Core.Phonetics.Algorithm>())
-                    {
-                        <MudSelectItem Value="algorithm">@algorithm</MudSelectItem>
-                    }
-                </MudSelect>
-            </MudItem>
-            <MudItem xs="12" sm="2">
-                <MudTextField T="string" Value="_settings.EncodeCharacters" ValueChanged="v => { _settings.EncodeCharacters = String.IsNullOrWhiteSpace(v) ? null : v.Trim(); MarkDirty(); }"
-                              Label="Encode characters" Placeholder="e.g. ./" Variant="Variant.Outlined" Class="mono" Immediate="true" />
-            </MudItem>
-        </MudGrid>
-    </MudPaper>
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Class="mb-3" ShowCloseIcon="true" CloseIconClicked="() => _error = null">@_error</MudAlert>
+    }
 
-    <MudPaper Class="pa-4 mb-4" Outlined="true">
-        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
-            <MudText Typo="Typo.h6">2. Sources</MudText>
-            <MudText Typo="Typo.body2">all sources are imported into the same index; the mapping is saved with the job (the columns of the queries must not change)</MudText>
-            <MudSpacer />
-            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="AddSource">Add source</MudButton>
-        </MudStack>
-        @if (_settings.Sources.Count == 0)
-        {
-            <MudText Typo="Typo.body2">No source yet.</MudText>
-        }
-        else
-        {
-            <MudTabs @bind-ActivePanelIndex="_sourceIndex" Elevation="0" Outlined="true" TabPanelsClass="pa-4">
-                @foreach (var source in _settings.Sources)
-                {
-                    <MudTabPanel Text="@source.DisplayName" @key="source">
-                        <JobSourceEditor Source="source" Connections="_connections" CanRemove="@(_settings.Sources.Count > 1)"
-                                         OnChanged="MarkDirty" OnRemove="RemoveSourceAsync" AppendOrUpdate="@(_job.Mode == ImportJobModes.Append)" />
-                    </MudTabPanel>
-                }
-            </MudTabs>
-        }
-    </MudPaper>
+    <div class="job-layout">
+        @* ---- tabs ---- *@
+        <MudTabs @bind-ActivePanelIndex="_tab" Elevation="0" Border="true" TabPanelsClass="pt-4">
+            <MudTabPanel Text="Sources & mapping" Icon="@Icons.Material.Outlined.TableRows" BadgeData="@(MappingChanges > 0 ? MappingChanges : null)" BadgeColor="Color.Warning">
+                <MudText Typo="Typo.body2" Class="muted mb-3">All sources are imported into the same index; the mapping is saved with the job.</MudText>
 
-    <MudPaper Class="pa-4 mb-4" Outlined="true">
-        <MudText Typo="Typo.h6" Class="mb-2">3. Target and schedule</MudText>
-        <MudGrid>
-            <MudItem xs="12" sm="4">
-                <MudSelect T="string" Value="_job.Mode" ValueChanged="v => { _job.Mode = v; MarkDirty(); }" Label="Mode" Variant="Variant.Outlined">
-                    <MudSelectItem Value="@ImportJobModes.ReplaceAlias">Rebuild and switch alias (no downtime)</MudSelectItem>
-                    <MudSelectItem Value="@ImportJobModes.Clear">Clear and refill index</MudSelectItem>
-                    <MudSelectItem Value="@ImportJobModes.Append">Append or update (by key)</MudSelectItem>
-                </MudSelect>
-            </MudItem>
-            <MudItem xs="12" sm="4">
-                <MudTextField @bind-Value="_job.Target" Label="@(_job.Mode == ImportJobModes.ReplaceAlias ? "Alias" : "Index")" Variant="Variant.Outlined" Immediate="true" OnKeyUp="MarkDirty"
-                              HelperText="@(_job.Mode == ImportJobModes.ReplaceAlias ? $"generations: {_job.Target}_yyyyMMddHHmmss" : "created with the mapping if it does not exist")" />
-            </MudItem>
-            <MudItem xs="12" sm="4">
-                @if (_job.Mode == ImportJobModes.ReplaceAlias)
-                {
-                    <MudNumericField T="int" Value="_job.KeepGenerations" ValueChanged="v => { _job.KeepGenerations = v; MarkDirty(); }" Label="Keep older generations" Min="0" Max="20" Variant="Variant.Outlined" />
-                }
-                else if (_job.Mode == ImportJobModes.Append)
-                {
-                    <MudSelect T="string" Value="@(_settings.KeyField ?? "")" ValueChanged="v => { _settings.KeyField = String.IsNullOrEmpty(v) ? null : v; MarkDirty(); }"
-                               Label="Key field" Variant="Variant.Outlined" HelperText="documents with the same key are replaced; none = append only">
-                        <MudSelectItem Value="@("")">none (append only)</MudSelectItem>
-                        @foreach (var field in KeyFieldOptions)
-                        {
-                            <MudSelectItem Value="field">@field</MudSelectItem>
-                        }
-                    </MudSelect>
-                }
-            </MudItem>
-            <MudItem xs="12" sm="4">
-                <MudTextField T="string" Value="_job.Cron" ValueChanged="v => { _job.Cron = v; MarkDirty(); }" Label="Schedule (cron)" Variant="Variant.Outlined" Class="mono"
-                              HelperText="minute hour day month weekday · empty = manual (run now only)" Immediate="true" />
-                <MudStack Row="true" Spacing="1" Class="mt-1" Wrap="Wrap.Wrap">
-                    <MudChip T="string" Size="Size.Small" OnClick="SetManual">manual</MudChip>
-                    @foreach (var (label, cron) in CronPresets)
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="mb-3" Wrap="Wrap.Wrap">
+                    @for (var i = 0; i < _settings.Sources.Count; i++)
                     {
-                        <MudChip T="string" Size="Size.Small" OnClick="() => { _job.Cron = cron; MarkDirty(); }">@label</MudChip>
+                        var index = i;
+                        var source = _settings.Sources[i];
+                        var active = index == _sourceIndex;
+                        <MudButton Variant="@(active ? Variant.Filled : Variant.Text)" Color="@(active ? Color.Primary : Color.Default)" DropShadow="false" Size="Size.Small"
+                                   OnClick="() => _sourceIndex = index">
+                            @source.DisplayName <span style="margin-left:6px;opacity:.7">@source.Mapping.Fields.Count(f => !f.Skip)</span>
+                        </MudButton>
                     }
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add" OnClick="AddSource">Add source</MudButton>
                 </MudStack>
-            </MudItem>
-            <MudItem xs="12" sm="4">
-                <MudTextField T="string" Value="_job.TimeZone" ValueChanged="v => { _job.TimeZone = String.IsNullOrWhiteSpace(v) ? null : v.Trim(); MarkDirty(); }"
-                              Label="Time zone" Placeholder="UTC" HelperText="@($"e.g. {TimeZoneInfo.Local.Id}")" Variant="Variant.Outlined" Immediate="true" />
-            </MudItem>
-            <MudItem xs="12" sm="4">
-                <MudText Typo="Typo.caption">Next runs</MudText>
-                @if (!_job.HasSchedule)
+                @if (_settings.Sources.ElementAtOrDefault(_sourceIndex) is { } current)
                 {
-                    <MudText Typo="Typo.body2">manual job: run now only</MudText>
-                }
-                @foreach (var next in NextRuns)
-                {
-                    <MudText Typo="Typo.body2">@next</MudText>
-                }
-            </MudItem>
-            <MudItem xs="12" sm="6">
-                <MudTextField T="string" Value="_job.WebhookUrl" ValueChanged="v => { _job.WebhookUrl = String.IsNullOrWhiteSpace(v) ? null : v.Trim(); MarkDirty(); }"
-                              Label="Webhook URL (optional)" Placeholder="https://..." HelperText="POST with JSON statistics of the run (field text: summary for Slack, Mattermost, ...)"
-                              Variant="Variant.Outlined" Immediate="true" />
-            </MudItem>
-            <MudItem xs="12" sm="3">
-                <MudSelect T="string" Value="_job.WebhookOn" ValueChanged="v => { _job.WebhookOn = v; MarkDirty(); }" Label="Call webhook" Variant="Variant.Outlined" Disabled="_job.WebhookUrl is null">
-                    <MudSelectItem Value="WebhookTriggers.Failure">on failure</MudSelectItem>
-                    <MudSelectItem Value="WebhookTriggers.Always">after every run</MudSelectItem>
-                </MudSelect>
-            </MudItem>
-            <MudItem xs="12" sm="3">
-                @if (_job.WebhookHeaderProtected is not null && _webhookHeader is null)
-                {
-                    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-3">
-                        <MudChip T="string" Size="Size.Small" Icon="@Icons.Material.Filled.Lock">header set (encrypted)</MudChip>
-                        <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="() => { _job.WebhookHeaderProtected = null; MarkDirty(); }">Remove</MudButton>
-                        <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="() => _webhookHeader = String.Empty">Replace</MudButton>
-                    </MudStack>
+                    <JobSourceEditor @key="current" Source="current" Connections="_connections" CanRemove="@(_settings.Sources.Count > 1)"
+                                     OnChanged="MarkDirty" OnRemove="RemoveSourceAsync" AppendOrUpdate="@(_job.Mode == ImportJobModes.Append)"
+                                     ChangeOf="f => FieldChange(current, f)" />
                 }
                 else
                 {
-                    <MudTextField T="string" @bind-Value="_webhookHeader" Label="Webhook header (optional)" Placeholder="Authorization: Bearer ..." InputType="InputType.Password"
-                                  HelperText="Name: value · stored encrypted" Variant="Variant.Outlined" Immediate="true" OnKeyUp="MarkDirty" Disabled="_job.WebhookUrl is null" />
+                    <MudText Typo="Typo.body2" Class="muted">No source yet.</MudText>
                 }
-            </MudItem>
-            <MudItem xs="12">
-                <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="4">
-                    <MudNumericField T="int" Value="_job.BatchSize" ValueChanged="v => { _job.BatchSize = v; MarkDirty(); }" Label="Batch size" Min="1" Max="10000" Step="100" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:160px" />
-                    <MudNumericField T="int" Value="_job.MaxErrors" ValueChanged="v => { _job.MaxErrors = v; MarkDirty(); }" Label="Stop after errors (0 = never)" Min="0" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:220px" />
-                    <MudSwitch T="bool" Value="_job.Enabled" ValueChanged="v => { _job.Enabled = v; MarkDirty(); }" Label="Enabled" Color="Color.Primary" />
-                    <MudTooltip Text="Run once at startup if a scheduled run was missed while the admin application was stopped">
-                        <MudSwitch T="bool" Value="_job.CatchUp" ValueChanged="v => { _job.CatchUp = v; MarkDirty(); }" Label="Catch up missed runs" Color="Color.Primary" Disabled="!_job.HasSchedule" />
-                    </MudTooltip>
-                    <MudSpacer />
-                    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Send" OnClick="TestWebhookAsync" Disabled="@(_job.WebhookUrl is null || _testingWebhook)">Test webhook</MudButton>
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save" OnClick="SaveAsync">Save</MudButton>
-                </MudStack>
-                @if (_error is not null)
-                {
-                    <MudAlert Severity="Severity.Error" Class="mt-3">@_error</MudAlert>
-                }
-            </MudItem>
-        </MudGrid>
-    </MudPaper>
+            </MudTabPanel>
 
-    @if (_job.Id != 0)
-    {
-        <MudPaper Class="pa-4 mb-4" Outlined="true">
-            <MudText Typo="Typo.h6">External trigger</MudText>
-            <MudText Typo="Typo.body2" Class="mb-3">
-                Start the job from outside, e.g. at the end of a Jenkins job that updates the database. The token may only start this job.
-                While the job runs, a trigger queues one more run. Disabled jobs can not be triggered.
-                @if (_job.Mode == ImportJobModes.Append)
-                {
-                    <br />
-                    <span>Append or update: with <span class="mono">{"params": {"oid": 4711}}</span> (a list for several records) the sources run with these query parameters,
-                    <span class="mono">{"delete": {"oid": 5}}</span> deletes by the delete template. Such calls are queued and processed together (2 s collect window),
-                    also after a restart.</span>
-                }
-            </MudText>
-            @if (_newToken is not null)
-            {
-                <MudAlert Severity="Severity.Warning" Class="mb-3">Copy the token now, it is not shown again.</MudAlert>
-                <MudTextField T="string" Value="_newToken" Label="Token" ReadOnly="true" Variant="Variant.Outlined" Class="mono mb-3" />
-            }
-            @if (_job.TriggerTokenHash is not null)
-            {
-                <pre class="mono" style="white-space:pre-wrap;font-size:0.8rem">@TriggerExample</pre>
-                <MudStack Row="true" Spacing="2">
-                    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Autorenew" OnClick="CreateTokenAsync">Renew token</MudButton>
-                    <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Block" OnClick="RevokeTokenAsync">Revoke</MudButton>
-                </MudStack>
-            }
-            else
-            {
-                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Key" OnClick="CreateTokenAsync">Create trigger token</MudButton>
-            }
-        </MudPaper>
+            <MudTabPanel Text="Target & schedule" Icon="@Icons.Material.Outlined.Schedule">
+                <MudGrid Spacing="6">
+                    <MudItem xs="12" lg="6">
+                        <MudText Typo="Typo.h6" Class="mb-2">Target</MudText>
+                        <MudGrid Spacing="2">
+                            <MudItem xs="12" md="6">
+                                <MudTextField @bind-Value="_job.Name" Label="Job name" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" OnKeyUp="MarkDirty" />
+                            </MudItem>
+                            <MudItem xs="12" md="6">
+                                <MudSelect T="string" Value="_job.Instance" ValueChanged="v => { _job.Instance = v; MarkDirty(); }" Label="Target instance" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                    @foreach (var instance in _instances)
+                                    {
+                                        <MudSelectItem Value="instance.Name">@instance.Name</MudSelectItem>
+                                    }
+                                </MudSelect>
+                            </MudItem>
+                        </MudGrid>
 
-        <MudText Typo="Typo.h6" Class="mb-2">Runs</MudText>
-        <MudTable Items="_runs" Dense="true" Hover="true" Outlined="true" Elevation="0">
-            <HeaderContent>
-                <MudTh>Started</MudTh><MudTh>Duration</MudTh><MudTh>Status</MudTh><MudTh>By</MudTh><MudTh>Index</MudTh>
-                <MudTh Style="text-align:right">Read</MudTh><MudTh Style="text-align:right">Imported</MudTh><MudTh Style="text-align:right">Failed</MudTh><MudTh>Message</MudTh>
-            </HeaderContent>
-            <RowTemplate>
-                <MudTd Style="white-space:nowrap">@Format.Date(context.StartedUtc)</MudTd>
-                <MudTd>@(context.FinishedUtc is { } f ? $"{(f - context.StartedUtc).TotalSeconds:0.0} s" : "…")</MudTd>
-                <MudTd><JobStatusChip Status="@context.Status" /></MudTd>
-                <MudTd>
-                    @context.TriggeredBy
-                    @if (context.Note is not null)
+                        <MudText Typo="Typo.caption" Class="muted d-block mt-4 mb-1">Mode</MudText>
+                        <div class="mode-tiles">
+                            @foreach (var (mode, title, text) in Modes)
+                            {
+                                <div class="mode-tile @(_job.Mode == mode ? "on" : "")" role="radio" aria-checked="@(_job.Mode == mode)" tabindex="0"
+                                     @onclick="() => { _job.Mode = mode; MarkDirty(); }">
+                                    <b>@title</b>
+                                    <span>@text</span>
+                                </div>
+                            }
+                        </div>
+
+                        <MudGrid Spacing="2" Class="mt-2">
+                            <MudItem xs="12" md="6">
+                                <MudTextField @bind-Value="_job.Target" Label="@(IsAlias ? "Alias" : "Index")" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mono" Immediate="true" OnKeyUp="MarkDirty"
+                                              HelperText="@(IsAlias ? $"generations: {_job.Target}_yyyyMMddHHmmss" : "created with the mapping if it does not exist")" />
+                            </MudItem>
+                            <MudItem xs="12" md="6">
+                                @if (IsAlias)
+                                {
+                                    <MudNumericField T="int" Value="_job.KeepGenerations" ValueChanged="v => { _job.KeepGenerations = v; MarkDirty(); }" Label="Keep older generations" Min="0" Max="20" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                }
+                                else if (_job.Mode == ImportJobModes.Append)
+                                {
+                                    <MudSelect T="string" Value="@(_settings.KeyField ?? "")" ValueChanged="v => { _settings.KeyField = String.IsNullOrEmpty(v) ? null : v; MarkDirty(); }"
+                                               Label="Key field" Variant="Variant.Outlined" Margin="Margin.Dense" HelperText="documents with the same key are replaced; none = append only">
+                                        <MudSelectItem Value="@("")">none (append only)</MudSelectItem>
+                                        @foreach (var field in KeyFieldOptions)
+                                        {
+                                            <MudSelectItem Value="field">@field</MudSelectItem>
+                                        }
+                                    </MudSelect>
+                                }
+                            </MudItem>
+                        </MudGrid>
+
+                        <MudExpansionPanels Outlined="true" Elevation="0" Class="mt-3" Dense="true">
+                            <MudExpansionPanel Text="@($"Advanced · phonetics {_settings.Phonetics} · batch {_job.BatchSize} · stop after {(_job.MaxErrors == 0 ? "no" : _job.MaxErrors)} errors")">
+                                <MudGrid Spacing="2">
+                                    <MudItem xs="12" md="6">
+                                        <MudSelect T="LuceneServerNET.Core.Phonetics.Algorithm" Value="_settings.Phonetics" ValueChanged="v => { _settings.Phonetics = v; MarkDirty(); }"
+                                                   Label="Phonetics of the primary fields" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                            @foreach (var algorithm in Enum.GetValues<LuceneServerNET.Core.Phonetics.Algorithm>())
+                                            {
+                                                <MudSelectItem Value="algorithm">@algorithm</MudSelectItem>
+                                            }
+                                        </MudSelect>
+                                    </MudItem>
+                                    <MudItem xs="12" md="6">
+                                        <MudTextField T="string" Value="_settings.EncodeCharacters" ValueChanged="v => { _settings.EncodeCharacters = String.IsNullOrWhiteSpace(v) ? null : v.Trim(); MarkDirty(); }"
+                                                      Label="Encode characters" Placeholder="e.g. ./" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mono" Immediate="true" />
+                                    </MudItem>
+                                    <MudItem xs="12" md="6">
+                                        <MudNumericField T="int" Value="_job.BatchSize" ValueChanged="v => { _job.BatchSize = v; MarkDirty(); }" Label="Batch size" Min="1" Max="10000" Step="100" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    </MudItem>
+                                    <MudItem xs="12" md="6">
+                                        <MudNumericField T="int" Value="_job.MaxErrors" ValueChanged="v => { _job.MaxErrors = v; MarkDirty(); }" Label="Stop after errors" HelperText="0 = never" Min="0" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    </MudItem>
+                                </MudGrid>
+                            </MudExpansionPanel>
+                        </MudExpansionPanels>
+                    </MudItem>
+
+                    <MudItem xs="12" lg="6">
+                        <MudText Typo="Typo.h6">Schedule</MudText>
+                        <MudText Typo="Typo.body2" Class="muted mb-2">Jobs only run while the admin application runs.</MudText>
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="4" Wrap="Wrap.Wrap" Class="mb-2">
+                            <MudSwitch T="bool" Value="_job.Enabled" ValueChanged="v => { _job.Enabled = v; MarkDirty(); }" Color="Color.Success"
+                                       Label="@(_job.Enabled ? "Enabled" : "Disabled – does not run and can not be triggered")" />
+                            <MudTooltip Text="Run once at startup if a scheduled run was missed while the admin application was stopped">
+                                <MudSwitch T="bool" Value="_job.CatchUp" ValueChanged="v => { _job.CatchUp = v; MarkDirty(); }" Label="Catch up missed runs" Color="Color.Primary" Disabled="!_job.HasSchedule" />
+                            </MudTooltip>
+                        </MudStack>
+                        <MudStack Row="true" Spacing="1" Class="mb-2" Wrap="Wrap.Wrap">
+                            @foreach (var (label, cron) in CronPresets)
+                            {
+                                var selected = _job.Cron == cron;
+                                <MudChip T="string" Size="Size.Small" Variant="@(selected ? Variant.Filled : Variant.Outlined)" Color="@(selected ? Color.Primary : Color.Default)"
+                                         OnClick="() => { _job.Cron = cron; MarkDirty(); }">@label</MudChip>
+                            }
+                        </MudStack>
+                        <MudGrid Spacing="2">
+                            <MudItem xs="12" md="6">
+                                <MudTextField T="string" Value="_job.Cron" ValueChanged="v => { _job.Cron = v ?? String.Empty; MarkDirty(); }" Label="Cron" Placeholder="manual" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                              Class="mono" HelperText="minute hour day month weekday · empty = manual" Immediate="true" />
+                            </MudItem>
+                            <MudItem xs="12" md="6">
+                                <MudTextField T="string" Value="_job.TimeZone" ValueChanged="v => { _job.TimeZone = String.IsNullOrWhiteSpace(v) ? null : v.Trim(); MarkDirty(); }"
+                                              Label="Time zone" Placeholder="UTC" HelperText="@($"e.g. {TimeZoneInfo.Local.Id}")" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" />
+                            </MudItem>
+                        </MudGrid>
+                        <MudText Typo="Typo.caption" Class="muted d-block mt-2">Next runs</MudText>
+                        @if (!_job.HasSchedule)
+                        {
+                            <MudText Typo="Typo.body2">manual – “Run now” or a trigger only</MudText>
+                        }
+                        @foreach (var next in NextRuns)
+                        {
+                            <MudText Typo="Typo.body2" Class="mono">@next</MudText>
+                        }
+                    </MudItem>
+                </MudGrid>
+            </MudTabPanel>
+
+            <MudTabPanel Text="Webhook & trigger" Icon="@Icons.Material.Outlined.Webhook">
+                <MudGrid Spacing="6">
+                    <MudItem xs="12" lg="6">
+                        <MudText Typo="Typo.h6">Webhook</MudText>
+                        <MudText Typo="Typo.body2" Class="muted mb-2">POST with JSON statistics of the run (field <span class="mono">text</span>: summary for Slack, Mattermost, …).</MudText>
+                        <MudTextField T="string" Value="_job.WebhookUrl" ValueChanged="v => { _job.WebhookUrl = String.IsNullOrWhiteSpace(v) ? null : v.Trim(); MarkDirty(); }"
+                                      Label="Webhook URL (optional)" Placeholder="https://..." Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" />
+                        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Class="mt-3" Wrap="Wrap.Wrap">
+                            <MudToggleGroup T="string" Value="_job.WebhookOn" ValueChanged="v => { _job.WebhookOn = v; MarkDirty(); }" Size="Size.Small" Outlined="true" Disabled="@(_job.WebhookUrl is null)">
+                                <MudToggleItem Value="@WebhookTriggers.Failure" Text="on failure" />
+                                <MudToggleItem Value="@WebhookTriggers.Always" Text="after every run" />
+                            </MudToggleGroup>
+                            <MudSpacer />
+                            <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Send" OnClick="TestWebhookAsync" Disabled="@(_job.WebhookUrl is null || _testingWebhook)">Send test</MudButton>
+                        </MudStack>
+                        <div class="mt-3">
+                            @if (_job.WebhookHeaderProtected is not null && _webhookHeader is null)
+                            {
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Icon="@Icons.Material.Filled.Lock">header set (encrypted)</MudChip>
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="() => { _job.WebhookHeaderProtected = null; MarkDirty(); }">Remove</MudButton>
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="() => _webhookHeader = String.Empty">Replace</MudButton>
+                                </MudStack>
+                            }
+                            else
+                            {
+                                <MudTextField T="string" @bind-Value="_webhookHeader" Label="Webhook header (optional)" Placeholder="Authorization: Bearer ..." InputType="InputType.Password"
+                                              HelperText="Name: value · stored encrypted" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" OnKeyUp="MarkDirty" Disabled="_job.WebhookUrl is null" />
+                            }
+                        </div>
+                    </MudItem>
+
+                    <MudItem xs="12" lg="6">
+                        <MudText Typo="Typo.h6">External trigger</MudText>
+                        <MudText Typo="Typo.body2" Class="muted mb-2">
+                            Start the job from outside, e.g. at the end of a Jenkins job that updates the database. The token may only start this job;
+                            while the job runs, a trigger queues one more run. Disabled jobs can not be triggered.
+                        </MudText>
+                        @if (IsNew)
+                        {
+                            <MudText Typo="Typo.body2" Class="muted">Save the job first.</MudText>
+                        }
+                        else
+                        {
+                            @if (_job.Mode == ImportJobModes.Append)
+                            {
+                                <MudText Typo="Typo.body2" Class="muted mb-2">
+                                    Append or update: with <span class="mono">{"params": {"oid": 4711}}</span> (a list for several records) the sources run with these query parameters,
+                                    <span class="mono">{"delete": {"oid": 5}}</span> deletes by the delete template. Such calls are queued and processed together (2 s collect window), also after a restart.
+                                </MudText>
+                            }
+                            @if (_newToken is not null)
+                            {
+                                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">Copy the token now, it is not shown again.</MudAlert>
+                                <MudTextField T="string" Value="_newToken" Label="Token" ReadOnly="true" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mono mb-2" />
+                            }
+                            @if (_job.TriggerTokenHash is not null)
+                            {
+                                <div class="code">@TriggerExample</div>
+                                <MudStack Row="true" Spacing="1" Class="mt-2">
+                                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Autorenew" OnClick="CreateTokenAsync">Renew token</MudButton>
+                                    <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Block" OnClick="RevokeTokenAsync">Revoke</MudButton>
+                                </MudStack>
+                            }
+                            else
+                            {
+                                <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Key" OnClick="CreateTokenAsync">Create trigger token</MudButton>
+                            }
+                        }
+                    </MudItem>
+                </MudGrid>
+            </MudTabPanel>
+
+            @if (!IsNew)
+            {
+                <MudTabPanel Text="Runs" Icon="@Icons.Material.Outlined.History" BadgeData="@(_runs.Count > 0 ? _runs.Count : null)" BadgeColor="Color.Default">
+                    <MudTable Items="_runs" Dense="true" Hover="true" Outlined="true" Elevation="0">
+                        <HeaderContent>
+                            <MudTh>Status</MudTh><MudTh>Started</MudTh><MudTh>Duration</MudTh><MudTh>By</MudTh><MudTh>Index</MudTh>
+                            <MudTh Style="text-align:right">Read</MudTh><MudTh Style="text-align:right">Imported</MudTh><MudTh Style="text-align:right">Failed</MudTh><MudTh>Message</MudTh>
+                        </HeaderContent>
+                        <RowTemplate>
+                            <MudTd><JobStatusChip Status="@context.Status" /></MudTd>
+                            <MudTd Style="white-space:nowrap">@Format.Date(context.StartedUtc)</MudTd>
+                            <MudTd Style="white-space:nowrap">@Duration(context)</MudTd>
+                            <MudTd>
+                                @context.TriggeredBy
+                                @if (context.Note is not null)
+                                {
+                                    <MudText Typo="Typo.caption" Class="muted" Style="display:block">@context.Note</MudText>
+                                }
+                            </MudTd>
+                            <MudTd Class="mono">@context.IndexName</MudTd>
+                            <MudTd Style="text-align:right">@Format.Number(context.ReadCount)</MudTd>
+                            <MudTd Style="text-align:right">@Format.Number(context.Imported)</MudTd>
+                            <MudTd Style="@($"text-align:right{(context.Failed > 0 ? ";color:var(--mud-palette-error)" : "")}")">@Format.Number(context.Failed)</MudTd>
+                            <MudTd Style="min-width:280px">
+                                <span class="muted" style="white-space:normal">@context.Message</span>
+                                @if (context.WebhookResult is not null)
+                                {
+                                    <MudText Typo="Typo.caption" Color="@(context.WebhookResult.StartsWith("webhook failed") ? Color.Error : Color.Default)" Style="display:block">@context.WebhookResult</MudText>
+                                }
+                            </MudTd>
+                        </RowTemplate>
+                        <NoRecordsContent><MudText Typo="Typo.body2" Class="muted">No runs yet.</MudText></NoRecordsContent>
+                    </MudTable>
+                </MudTabPanel>
+            }
+        </MudTabs>
+
+        @* ---- status rail ---- *@
+        <aside class="section job-rail">
+            <div class="section-body">
+                <div class="kv">
+                    <span>Status</span><span>@(_job.Enabled ? "enabled" : "disabled")</span>
+                    <span>Next run</span><span class="mono">@NextRunText</span>
+                    <span>Target</span><span class="mono">@_job.Instance / @_job.Target</span>
+                    <span>Mode</span><span>@ModeText</span>
+                    <span>Sources</span><span>@_settings.Sources.Count · @_settings.Sources.Sum(s => s.Mapping.Fields.Count(f => !f.Skip)) fields</span>
+                    <span>Webhook</span><span>@(_job.WebhookUrl is null ? "–" : _job.WebhookOn == WebhookTriggers.Always ? "after every run" : "on failure")</span>
+                    <span>Trigger</span><span>@(_job.TriggerTokenHash is null ? "–" : "token set")</span>
+                </div>
+                @if (!IsNew)
+                {
+                    <MudDivider Class="my-3" />
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-1">
+                        <MudText Typo="Typo.subtitle2">Recent runs</MudText>
+                        <MudSpacer />
+                        @if (_runs.Count > 0)
+                        {
+                            <MudLink Typo="Typo.caption" OnClick="() => _tab = RunsTab">all runs</MudLink>
+                        }
+                    </MudStack>
+                    @foreach (var run in _runs.Take(6))
                     {
-                        <MudText Typo="Typo.caption" Style="display:block">@context.Note</MudText>
+                        <div style="padding:7px 0;border-bottom:1px solid var(--mud-palette-table-lines)">
+                            <MudStack Row="true" AlignItems="AlignItems.Center">
+                                <JobStatusChip Status="@run.Status" />
+                                <MudSpacer />
+                                <MudText Typo="Typo.caption" Class="muted">@Format.Date(run.StartedUtc)</MudText>
+                            </MudStack>
+                            <MudText Typo="Typo.caption" Class="muted d-block">
+                                @Format.Number(run.Imported) imported@(run.Failed > 0 ? $" · {Format.Number(run.Failed)} failed" : "") · @Duration(run) · @run.TriggeredBy
+                            </MudText>
+                            @if (run.Status == ImportJobStatus.Failed && run.Message is not null)
+                            {
+                                <MudText Typo="Typo.caption" Color="Color.Error" Class="d-block" Style="word-break:break-word">@run.Message</MudText>
+                            }
+                        </div>
                     }
-                </MudTd>
-                <MudTd Class="mono">@context.IndexName</MudTd>
-                <MudTd Style="text-align:right">@Format.Number(context.ReadCount)</MudTd>
-                <MudTd Style="text-align:right">@Format.Number(context.Imported)</MudTd>
-                <MudTd Style="text-align:right">@Format.Number(context.Failed)</MudTd>
-                <MudTd Style="min-width:320px">
-                    <span style="white-space:normal">@context.Message</span>
-                    @if (context.WebhookResult is not null)
+                    @if (_runs.Count == 0)
                     {
-                        <MudText Typo="Typo.caption" Color="@(context.WebhookResult.StartsWith("webhook failed") ? Color.Error : Color.Default)" Style="display:block">@context.WebhookResult</MudText>
+                        <MudText Typo="Typo.body2" Class="muted">No runs yet.</MudText>
                     }
-                </MudTd>
-            </RowTemplate>
-            <NoRecordsContent><MudText>No runs yet.</MudText></NoRecordsContent>
-        </MudTable>
-    }
+                }
+            </div>
+        </aside>
+    </div>
 }
 
 @code {
     [Parameter] public long? JobId { get; set; }
 
+    private const int RunsTab = 3;
+
     private static readonly (string Label, string Cron)[] CronPresets =
     [
+        ("manual", ""),
         ("hourly", "0 * * * *"),
         ("daily 03:00", "0 3 * * *"),
         ("Mon–Fri 06:00", "0 6 * * 1-5"),
         ("weekly Sun 02:00", "0 2 * * 0"),
     ];
 
+    private static readonly (string Mode, string Title, string Text)[] Modes =
+    [
+        (ImportJobModes.ReplaceAlias, "Rebuild & switch alias", "builds a new index generation, then switches the alias – no downtime"),
+        (ImportJobModes.Clear, "Clear & refill", "removes all documents of the index, then imports"),
+        (ImportJobModes.Append, "Append or update", "adds documents, replaces those with the same key; triggers can pass parameters"),
+    ];
+
     private ImportJobRecord _job = new();
     private string? _webhookHeader;
     private bool _testingWebhook;
     private ImportJobMapping _settings = new();
-    private int _sourceIndex;
+    private int _sourceIndex, _tab;
     private IReadOnlyList<ServerInstance> _instances = [];
     private IReadOnlyList<DbSourceConnection> _connections = [];
     private IReadOnlyList<ImportJobRunRecord> _runs = [];
-    private bool _loading = true, _dirty;
+    private bool _loading = true;
     private string? _error;
+    private DotNetObjectReference<JobEdit>? _shortcutRef;
+
+    private bool IsNew => _job.Id == 0;
+    private bool IsAlias => _job.Mode == ImportJobModes.ReplaceAlias;
+
+    // ---- unsaved changes: compare with the state as loaded / saved ----------------------------
+
+    private (string Job, string Settings, string? Header) _snapshot;
+    private readonly Dictionary<ImportJobSource, Dictionary<string, InferredField>> _originalFields = [];
+
+    private bool Dirty { get; set; }
+
+    private (string Job, string Settings, string? Header) Serialize() => (JsonSerializer.Serialize(_job), _settings.ToJson(), _webhookHeader);
+
+    private void TakeSnapshot()
+    {
+        _snapshot = Serialize();
+        _originalFields.Clear();
+        foreach (var source in _settings.Sources)
+        {
+            _originalFields[source] = source.Mapping.Fields.GroupBy(FieldKey).ToDictionary(g => g.Key, g => Copy(g.First()));
+        }
+        Dirty = false;
+    }
+
+    private void MarkDirty() => Dirty = Serialize() != _snapshot;
+
+    private static string FieldKey(InferredField field) => field.IsTemplate ? "tmpl:" + field.Name : field.Column;
+
+    private static InferredField Copy(InferredField f)
+        => new() { Column = f.Column, Template = f.Template, Name = f.Name, FieldType = f.FieldType, Index = f.Index, Store = f.Store, Primary = f.Primary, Skip = f.Skip };
+
+    /// <summary>What changed in a mapping field since loading/saving (null = unchanged).</summary>
+    private string? FieldChange(ImportJobSource source, InferredField field)
+    {
+        if (!_originalFields.TryGetValue(source, out var fields)) return null;   // new source: nothing to compare
+        if (!fields.TryGetValue(FieldKey(field), out var o)) return "new field";
+
+        var changes = new List<string>();
+        if (o.Name != field.Name) changes.Add($"name {o.Name} → {field.Name}");
+        if (o.FieldType != field.FieldType) changes.Add($"type {o.FieldType} → {field.FieldType}");
+        if (o.Template != field.Template) changes.Add("template changed");
+        if (o.Index != field.Index) changes.Add(field.Index ? "now indexed" : "no longer indexed");
+        if (o.Store != field.Store) changes.Add(field.Store ? "now stored" : "no longer stored");
+        if (o.Primary != field.Primary) changes.Add(field.Primary ? "now primary" : "no longer primary");
+        if (o.Skip != field.Skip) changes.Add(field.Skip ? "no longer imported" : "now imported");
+        return changes.Count == 0 ? null : String.Join(" · ", changes);
+    }
+
+    private int MappingChanges => _settings.Sources.Sum(s => s.Mapping.Fields.Count(f => FieldChange(s, f) is not null));
+
+    private async Task ConfirmLeaveAsync(LocationChangingContext context)
+    {
+        if (!Dirty || _leaving) return;
+        if (await DialogService.ShowMessageBoxAsync("Unsaved changes", "Leave the page and discard the changes?", yesText: "Discard and leave", cancelText: "Stay") != true)
+        {
+            context.PreventNavigation();
+        }
+    }
+
+    private bool _leaving;
+
+    // ---- summaries ------------------------------------------------------------------------------
+
+    private string ModeText => Modes.FirstOrDefault(m => m.Mode == _job.Mode).Title ?? _job.Mode;
 
     private IEnumerable<string> NextRuns
     {
@@ -320,13 +522,52 @@ else
         }
     }
 
+    private string NextRunText
+        => !_job.Enabled ? "disabled"
+         : !_job.HasSchedule ? "manual"
+         : NextRuns.FirstOrDefault() ?? "–";
+
+    private static string Duration(ImportJobRunRecord run)
+        => run.FinishedUtc is { } f ? $"{(f - run.StartedUtc).TotalSeconds:0.0} s" : "…";
+
+    // ---- load / save ----------------------------------------------------------------------------
+
     protected override async Task OnInitializedAsync()
     {
         Runner.RunChanged += OnRunChanged;
         Runner.ProgressChanged += OnProgressChanged;
         _instances = await Registry.GetAllAsync();
         _connections = await DbSource.GetConnectionsAsync();
+        await LoadAsync();
+        _loading = false;
+    }
 
+    /// <summary>A new job navigates to its own URL after saving (same component instance).</summary>
+    protected override void OnParametersSet() => _leaving = false;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        _shortcutRef = DotNetObjectReference.Create(this);
+        try
+        {
+            await JS.InvokeVoidAsync("adminShortcuts.register", _shortcutRef);
+        }
+        catch (JSException)
+        {
+            // shortcut is a convenience only
+        }
+    }
+
+    [JSInvokable]
+    public Task OnSaveShortcut() => InvokeAsync(async () =>
+    {
+        if (Dirty) await SaveAsync();
+        StateHasChanged();
+    });
+
+    private async Task LoadAsync()
+    {
         if (JobId is { } id)
         {
             _job = await Repository.GetImportJobAsync(id) ?? new ImportJobRecord();
@@ -341,20 +582,20 @@ else
                 ConnectionId = _connections.FirstOrDefault()?.Id ?? 0,
                 TimeZone = TimeZoneInfo.Local.Id
             };
+            _settings = new ImportJobMapping();
             _settings.Sources.Add(new ImportJobSource { ConnectionId = _job.ConnectionId });
         }
-        _loading = false;
+        _webhookHeader = null;
+        _error = null;
+        _sourceIndex = Math.Clamp(_sourceIndex, 0, Math.Max(0, _settings.Sources.Count - 1));
+        TakeSnapshot();
     }
 
-    private void MarkDirty() => _dirty = true;
-
-    private void SetManual()
+    private async Task DiscardAsync()
     {
-        _job.Cron = String.Empty;
-        MarkDirty();
+        await LoadAsync();
+        Snackbar.Add("Changes discarded", Severity.Normal);
     }
-
-    private string ScheduleText => _job.HasSchedule ? $"{_job.Cron} {_job.TimeZone}" : "manual";
 
     private void AddSource()
     {
@@ -371,7 +612,10 @@ else
         MarkDirty();
     }
 
-    private async Task SaveAsync()
+    private string ScheduleText => _job.HasSchedule ? $"{_job.Cron} {_job.TimeZone}" : "manual";
+
+    /// <returns>true if saved</returns>
+    private async Task<bool> SaveAsync()
     {
         _job.Name = _job.Name.Trim();
         _job.Target = (_job.Target ?? "").Trim().ToLowerInvariant();
@@ -379,7 +623,7 @@ else
         _error = ImportJobRunner.Validate(_job)
                  ?? JobWebhook.ValidateHeader(_webhookHeader)
                  ?? ImportJobRunner.ValidateSources(_settings, _job);
-        if (_error is not null) return;
+        if (_error is not null) return false;
 
         _job.MappingJson = _settings.ToJson();
         _job.ConnectionId = _settings.Sources[0].ConnectionId;   // columns of older versions
@@ -389,20 +633,31 @@ else
         _webhookHeader = null;
         try
         {
-            var isNew = _job.Id == 0;
+            var isNew = IsNew;
             if (isNew) await Repository.InsertImportJobAsync(_job);
             else await Repository.UpdateImportJobAsync(_job);
 
             await Audit.LogAsync(AuditActions.JobSave, _job.Instance, _job.Target,
                 $"job {_job.Name} · {(isNew ? "added" : "changed")} · {_job.Mode} · {ScheduleText} · {(_job.Enabled ? "enabled" : "disabled")}");
             Snackbar.Add($"Job {_job.Name} saved", Severity.Success);
-            _dirty = false;
-            if (isNew) Navigation.NavigateTo($"jobs/{_job.Id}");
+            TakeSnapshot();
+            if (isNew)
+            {
+                _leaving = true;
+                Navigation.NavigateTo($"jobs/{_job.Id}");
+            }
+            return true;
         }
         catch (Exception ex)
         {
             _error = ex.Message.Contains("UNIQUE", StringComparison.OrdinalIgnoreCase) ? $"A job with the name {_job.Name} exists" : ex.Message;
+            return false;
         }
+    }
+
+    private async Task SaveAndRunAsync()
+    {
+        if (await SaveAsync()) await StartAsync(dryRun: false);
     }
 
     /// <summary>Posts a sample payload to the webhook (with the header as entered or saved).</summary>
@@ -457,6 +712,8 @@ else
         await Task.Delay(200);
     }
 
+    // ---- trigger token --------------------------------------------------------------------------
+
     private string? _newToken;
 
     /// <summary>Indexed string fields of the mapping (key field options).</summary>
@@ -496,6 +753,7 @@ else
         _job.TriggerTokenHash = JobTriggerToken.Hash(_newToken);
         await Repository.SetImportJobTriggerTokenAsync(_job.Id, _job.TriggerTokenHash);
         await Audit.LogAsync(AuditActions.JobToken, _job.Instance, _job.Target, $"job {_job.Name} · trigger token created");
+        AcceptTokenChange();
     }
 
     private async Task RevokeTokenAsync()
@@ -506,6 +764,16 @@ else
         _job.TriggerTokenHash = null;
         await Repository.SetImportJobTriggerTokenAsync(_job.Id, null);
         await Audit.LogAsync(AuditActions.JobToken, _job.Instance, _job.Target, $"job {_job.Name} · trigger token revoked");
+        AcceptTokenChange();
+    }
+
+    /// <summary>The token is saved at once: keep other unsaved changes, but do not count the token as one.</summary>
+    private void AcceptTokenChange()
+    {
+        if (JsonSerializer.Deserialize<ImportJobRecord>(_snapshot.Job) is not { } saved) return;
+        saved.TriggerTokenHash = _job.TriggerTokenHash;
+        _snapshot = _snapshot with { Job = JsonSerializer.Serialize(saved) };
+        MarkDirty();
     }
 
     private async Task<bool> ConfirmAsync(string title, string text)
@@ -520,6 +788,7 @@ else
         Runner.Cancel(_job.Id);
         await Repository.DeleteImportJobAsync(_job.Id);
         await Audit.LogAsync(AuditActions.JobDelete, _job.Instance, _job.Target, $"job {_job.Name}");
+        _leaving = true;
         Navigation.NavigateTo("jobs");
     }
 
@@ -538,9 +807,18 @@ else
         if (jobId == _job.Id) InvokeAsync(StateHasChanged);
     }
 
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
         Runner.RunChanged -= OnRunChanged;
         Runner.ProgressChanged -= OnProgressChanged;
+        if (_shortcutRef is null) return;   // prerendered only: never registered
+        try
+        {
+            await JS.InvokeVoidAsync("adminShortcuts.unregister");
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        _shortcutRef.Dispose();
     }
 }

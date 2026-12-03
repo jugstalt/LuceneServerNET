@@ -3,27 +3,28 @@
 @inject DatabaseSource DbSource
 @inject ISnackbar Snackbar
 
-<MudGrid>
-    <MudItem xs="12" sm="4">
+<MudGrid Spacing="2">
+    <MudItem xs="12" md="4">
         <MudTextField T="string" Value="Source.Name" ValueChanged="v => { Source.Name = v ?? String.Empty; Changed(); }" Label="Source name" Placeholder="e.g. Adressen"
-                      Variant="Variant.Outlined" Immediate="true" />
+                      Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" />
     </MudItem>
-    <MudItem xs="12" sm="4">
-        <MudSelect T="long" Value="Source.ConnectionId" ValueChanged="v => { Source.ConnectionId = v; Changed(); }" Label="Database connection" Variant="Variant.Outlined">
+    <MudItem xs="12" md="5">
+        <MudSelect T="long" Value="Source.ConnectionId" ValueChanged="v => { Source.ConnectionId = v; Changed(); }" Label="Database connection" Variant="Variant.Outlined" Margin="Margin.Dense">
             @foreach (var connection in Connections)
             {
-                <MudSelectItem Value="connection.Id">@connection.Name (@connection.Provider)</MudSelectItem>
+                <MudSelectItem Value="connection.Id">@connection.Name <span class="muted">· @connection.Provider</span></MudSelectItem>
             }
         </MudSelect>
     </MudItem>
-    <MudItem xs="12" sm="4" Class="d-flex align-center justify-end">
+    <MudItem xs="12" md="3" Class="d-flex align-center justify-end">
         @if (CanRemove)
         {
-            <MudButton Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="Remove">Remove source</MudButton>
+            <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Delete" OnClick="Remove">Remove source</MudButton>
         }
     </MudItem>
     <MudItem xs="12">
-        <MudTextField T="string" Value="Source.Sql" ValueChanged="v => { Source.Sql = v ?? String.Empty; Changed(); }" Label="SELECT query" Variant="Variant.Outlined" Lines="4" Class="mono" />
+        <MudTextField T="string" Value="Source.Sql" ValueChanged="v => { Source.Sql = v ?? String.Empty; Changed(); }" Label="SELECT query" Variant="Variant.Outlined"
+                      Sizing="InputSizing.Auto" Lines="2" MaxLines="14" Class="mono" />
         @if (Source.Parameters.Count > 0)
         {
             <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Class="mt-2">
@@ -37,16 +38,20 @@
             </MudStack>
         }
         <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-2" Wrap="Wrap.Wrap">
-            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Preview" OnClick="PreviewAsync" Disabled="_previewing">
+            <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Outlined.TableView" OnClick="PreviewAsync" Disabled="_previewing">
                 @(Source.HasMapping ? "Preview (load columns)" : "Preview and detect mapping")
             </MudButton>
             @if (Source.HasMapping)
             {
-                <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Refresh" OnClick="DetectAgainAsync" Disabled="_previewing">Detect mapping again</MudButton>
+                <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="DetectAgainAsync" Disabled="_previewing">Detect mapping again</MudButton>
             }
             @if (_sample.Count > 0)
             {
-                <MudText Typo="Typo.caption">@_sample.Count sample rows, @_columns.Count columns</MudText>
+                <MudText Typo="Typo.caption" Class="muted">@_sample.Count sample rows, @_columns.Count columns</MudText>
+            }
+            else if (Source.HasMapping)
+            {
+                <MudText Typo="Typo.caption" Class="muted">The columns of the query must stay the same – the mapping is saved with the job.</MudText>
             }
         </MudStack>
     </MudItem>
@@ -54,12 +59,11 @@
 
 @if (Source.HasMapping)
 {
-    <MudDivider Class="my-4" />
-    <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Class="mb-2">
-        <MudText Typo="Typo.subtitle1"><b>Mapping</b></MudText>
+    <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2" Class="mt-5 mb-2">
+        <MudText Typo="Typo.subtitle1">Mapping</MudText>
         @if (Source.Preset == WebgisPreset.Name)
         {
-            <MudChip T="string" Size="Size.Small" Color="Color.Primary">webgis</MudChip>
+            <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">webgis template</MudChip>
             <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="() => { Source.Preset = null; Changed(); }">Use free mapping</MudButton>
         }
         else
@@ -71,10 +75,10 @@
                 }
             </MudSelect>
             <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Filled.AutoFixHigh" OnClick="ApplyWebgis" Disabled="@(_idColumn is null)">Apply webgis template</MudButton>
-            <MudText Typo="Typo.caption">id, suggested_text, subtext, category, thumbnail_url, geo, bbox</MudText>
+            <MudText Typo="Typo.caption" Class="muted">id, suggested_text, subtext, category, thumbnail_url, geo, bbox</MudText>
         }
     </MudStack>
-    <MappingEditor Mapping="Source.Mapping" ShowColumns="true" ShowVariables="true" Columns="Columns" MappingChanged="Changed" />
+    <MappingEditor Mapping="Source.Mapping" ShowColumns="true" ShowVariables="true" Columns="Columns" MappingChanged="Changed" ChangeOf="ChangeOf" />
 
     @if (_sample.Count > 0 && Source.Mapping.Fields.Any(f => f.IsTemplate && !f.Skip))
     {
@@ -93,9 +97,8 @@
 
 @if (AppendOrUpdate)
 {
-    <MudDivider Class="my-4" />
-    <MudText Typo="Typo.subtitle1"><b>Delete by trigger</b></MudText>
-    <MudText Typo="Typo.body2" Class="mb-2">
+    <MudText Typo="Typo.subtitle1" Class="mt-5">Delete by trigger</MudText>
+    <MudText Typo="Typo.body2" Class="muted mb-2">
         Key of the documents to delete for a trigger <span class="mono">{"delete": {"oid": 5}}</span>, built from the parameters
         (<span class="mono">{@@oid}</span>) and <span class="mono">{@@metaid}</span>. It must produce the value of the key field. Empty = this source does not delete.
     </MudText>
@@ -109,45 +112,47 @@
     </MudStack>
 }
 
-<MudDivider Class="my-4" />
-<MudText Typo="Typo.subtitle1"><b>Metadata</b></MudText>
-<MudText Typo="Typo.body2" Class="mb-2">
-    Stored in the index under the meta id. webgis takes the meta id from the document id ({@@metaid}.{ID}) and reads service and query from this entry.
-</MudText>
-<MudGrid>
-    <MudItem xs="12" sm="4">
-        <MudTextField T="string" Value="Source.Metadata.Category" ValueChanged="v => { Source.Metadata.Category = v; Changed(); }" Label="Category" Placeholder="e.g. Adresse"
-                      HelperText="also the template variable {@@category}" Variant="Variant.Outlined" Immediate="true" />
-    </MudItem>
-    <MudItem xs="12" sm="4">
-        <MudTextField T="string" Value="Source.Metadata.Service" ValueChanged="v => { Source.Metadata.Service = v; Changed(); }" Label="Service" Variant="Variant.Outlined" />
-    </MudItem>
-    <MudItem xs="12" sm="4">
-        <MudTextField T="string" Value="Source.Metadata.Query" ValueChanged="v => { Source.Metadata.Query = v; Changed(); }" Label="Query" Variant="Variant.Outlined" />
-    </MudItem>
-    <MudItem xs="12" sm="6">
-        <MudTextField T="string" Value="Source.Metadata.Sample" ValueChanged="v => { Source.Metadata.Sample = v; Changed(); }" Label="Sample" Variant="Variant.Outlined" />
-    </MudItem>
-    <MudItem xs="12" sm="6">
-        <MudTextField T="string" Value="Source.Metadata.Description" ValueChanged="v => { Source.Metadata.Description = v; Changed(); }" Label="Description" Variant="Variant.Outlined" />
-    </MudItem>
-    <MudItem xs="12">
-        @foreach (var extra in Source.Metadata.Extra)
-        {
-            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-                <MudTextField T="string" Value="extra.From" ValueChanged="v => { extra.From = v ?? String.Empty; Changed(); }" Label="Key" Margin="Margin.Dense" Variant="Variant.Outlined" Style="max-width:220px" />
-                <MudTextField T="string" Value="extra.To" ValueChanged="v => { extra.To = v ?? String.Empty; Changed(); }" Label="Value" Margin="Margin.Dense" Variant="Variant.Outlined" />
-                <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" OnClick="() => { Source.Metadata.Extra.Remove(extra); Changed(); }" aria-label="Remove key" />
-            </MudStack>
-        }
-        <MudButton StartIcon="@Icons.Material.Filled.Add" Variant="Variant.Text" Size="Size.Small" OnClick="() => { Source.Metadata.Extra.Add(new TextReplacement()); Changed(); }">Add key</MudButton>
-    </MudItem>
-    <MudItem xs="12" sm="6">
-        <MudTextField T="string" Value="Source.MetaId" ValueChanged="v => { Source.MetaId = (v ?? String.Empty).Trim().ToLowerInvariant(); Changed(); }" Label="Meta id" Variant="Variant.Outlined"
-                      Class="mono" Margin="Margin.Dense" Error="@(!ImportJobSource.IsMetaId(Source.MetaId))" ErrorText="32 hex characters"
-                      HelperText="stable: document ids stay the same for every run. Change it only if webgis expects another id." />
-    </MudItem>
-</MudGrid>
+<MudExpansionPanels Outlined="true" Elevation="0" Class="mt-5" Dense="true">
+    <MudExpansionPanel Text="@($"Metadata{(String.IsNullOrEmpty(Source.Metadata.Category) ? "" : " · " + Source.Metadata.Category)}")">
+        <MudText Typo="Typo.body2" Class="muted mb-2">
+            Stored in the index under the meta id. webgis takes the meta id from the document id ({@@metaid}.{ID}) and reads service and query from this entry.
+        </MudText>
+        <MudGrid Spacing="2">
+            <MudItem xs="12" md="4">
+                <MudTextField T="string" Value="Source.Metadata.Category" ValueChanged="v => { Source.Metadata.Category = v; Changed(); }" Label="Category" Placeholder="e.g. Adresse"
+                              HelperText="also the template variable {@@category}" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" />
+            </MudItem>
+            <MudItem xs="12" md="4">
+                <MudTextField T="string" Value="Source.Metadata.Service" ValueChanged="v => { Source.Metadata.Service = v; Changed(); }" Label="Service" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" md="4">
+                <MudTextField T="string" Value="Source.Metadata.Query" ValueChanged="v => { Source.Metadata.Query = v; Changed(); }" Label="Query" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" md="6">
+                <MudTextField T="string" Value="Source.Metadata.Sample" ValueChanged="v => { Source.Metadata.Sample = v; Changed(); }" Label="Sample" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12" md="6">
+                <MudTextField T="string" Value="Source.Metadata.Description" ValueChanged="v => { Source.Metadata.Description = v; Changed(); }" Label="Description" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            </MudItem>
+            <MudItem xs="12">
+                @foreach (var extra in Source.Metadata.Extra)
+                {
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                        <MudTextField T="string" Value="extra.From" ValueChanged="v => { extra.From = v ?? String.Empty; Changed(); }" Label="Key" Margin="Margin.Dense" Variant="Variant.Outlined" Style="max-width:220px" />
+                        <MudTextField T="string" Value="extra.To" ValueChanged="v => { extra.To = v ?? String.Empty; Changed(); }" Label="Value" Margin="Margin.Dense" Variant="Variant.Outlined" />
+                        <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" OnClick="() => { Source.Metadata.Extra.Remove(extra); Changed(); }" aria-label="Remove key" />
+                    </MudStack>
+                }
+                <MudButton StartIcon="@Icons.Material.Filled.Add" Variant="Variant.Text" Size="Size.Small" OnClick="() => { Source.Metadata.Extra.Add(new TextReplacement()); Changed(); }">Add key</MudButton>
+            </MudItem>
+            <MudItem xs="12" md="6">
+                <MudTextField T="string" Value="Source.MetaId" ValueChanged="v => { Source.MetaId = (v ?? String.Empty).Trim().ToLowerInvariant(); Changed(); }" Label="Meta id" Variant="Variant.Outlined"
+                              Class="mono" Margin="Margin.Dense" Error="@(!ImportJobSource.IsMetaId(Source.MetaId))" ErrorText="32 hex characters"
+                              HelperText="stable: document ids stay the same for every run. Change it only if webgis expects another id." />
+            </MudItem>
+        </MudGrid>
+    </MudExpansionPanel>
+</MudExpansionPanels>
 
 @code {
     [Parameter, EditorRequired] public ImportJobSource Source { get; set; } = new();
@@ -156,6 +161,9 @@
     [Parameter] public EventCallback<ImportJobSource> OnRemove { get; set; }
 
     [Parameter] public EventCallback OnChanged { get; set; }
+
+    /// <summary>Change markers of the mapping fields (see <see cref="MappingEditor.ChangeOf"/>).</summary>
+    [Parameter] public Func<InferredField, string?>? ChangeOf { get; set; }
 
     /// <summary>Job mode "append or update": show the delete template.</summary>
     [Parameter] public bool AppendOrUpdate { get; set; }

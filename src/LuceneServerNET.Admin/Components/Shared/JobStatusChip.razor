@@ -1,13 +1,24 @@
-<MudChip T="string" Size="Size.Small" Color="@Color">@Status</MudChip>
+@* Run status as a colored dot + label (calmer than a filled chip). *@
+<span style="display:inline-flex;align-items:center;gap:6px;font-size:.8125rem;white-space:nowrap">
+    <span class="dot" style="background:var(--mud-palette-@ColorName)"></span>
+    <span>@Status</span>
+    @if (Text is not null)
+    {
+        <span class="muted">· @Text</span>
+    }
+</span>
 
 @code {
     [Parameter] public string Status { get; set; } = "";
 
-    private Color Color => Status switch
+    /// <summary>Optional text after the status (e.g. the start time).</summary>
+    [Parameter] public string? Text { get; set; }
+
+    private string ColorName => Status switch
     {
-        ImportJobStatus.Succeeded => Color.Success,
-        ImportJobStatus.Warning or ImportJobStatus.Cancelled or ImportJobStatus.Interrupted => Color.Warning,
-        ImportJobStatus.Failed => Color.Error,
-        _ => Color.Info
+        ImportJobStatus.Succeeded => "success",
+        ImportJobStatus.Warning or ImportJobStatus.Cancelled or ImportJobStatus.Interrupted => "warning",
+        ImportJobStatus.Failed => "error",
+        _ => "info"
     };
 }

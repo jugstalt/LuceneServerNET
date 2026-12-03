@@ -10,51 +10,66 @@
 <MudSnackbarProvider />
 
 <MudLayout>
-    <MudAppBar Elevation="1" Dense="true">
-        <MudIconButton Icon="@Icons.Material.Filled.Menu" Color="Color.Inherit" Edge="Edge.Start" OnClick="() => _drawerOpen = !_drawerOpen" />
-        <MudText Typo="Typo.h6" Class="ml-2">LuceneServer.NET <span style="opacity:.7">Admin</span></MudText>
+    <MudAppBar Elevation="0" Dense="true">
+        <MudIconButton Icon="@Icons.Material.Filled.Menu" Color="Color.Inherit" Edge="Edge.Start" Size="Size.Small" OnClick="() => _drawerOpen = !_drawerOpen" aria-label="Toggle navigation" />
+        <div class="brand ml-3">LuceneServer.NET <span>Admin</span></div>
         <MudSpacer />
         <MudTooltip Text="Toggle dark mode">
-            <MudIconButton Icon="@(_isDarkMode ? Icons.Material.Filled.LightMode : Icons.Material.Filled.DarkMode)" Color="Color.Inherit" OnClick="() => _isDarkMode = !_isDarkMode" />
+            <MudIconButton Icon="@(_isDarkMode ? Icons.Material.Outlined.LightMode : Icons.Material.Outlined.DarkMode)" Size="Size.Small" Color="Color.Inherit" OnClick="() => _isDarkMode = !_isDarkMode" />
         </MudTooltip>
         <AuthorizeView>
             <Authorized>
                 @if (Configuration.AuthenticationType() != AdminAuthentication.None)
                 {
-                    <MudText Typo="Typo.body2" Class="mx-2 d-none d-sm-flex">@context.User.Identity?.Name</MudText>
+                    <MudText Typo="Typo.body2" Class="mx-2 d-none d-sm-flex muted">@context.User.Identity?.Name</MudText>
                     <form method="post" action="account/logout">
                         <AntiforgeryToken />
-                        <MudIconButton ButtonType="ButtonType.Submit" Icon="@Icons.Material.Filled.Logout" Color="Color.Inherit" aria-label="Logout" />
+                        <MudIconButton ButtonType="ButtonType.Submit" Icon="@Icons.Material.Outlined.Logout" Size="Size.Small" Color="Color.Inherit" aria-label="Logout" />
                     </form>
                 }
             </Authorized>
         </AuthorizeView>
     </MudAppBar>
 
-    <MudDrawer @bind-Open="_drawerOpen" ClipMode="DrawerClipMode.Always" Elevation="1" Variant="DrawerVariant.Responsive">
-        <MudNavMenu>
-            <MudNavLink Href="" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.Dashboard">Dashboard</MudNavLink>
-            <MudNavLink Href="instances" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.Dns">Instances</MudNavLink>
-            <MudNavLink Href="connections" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.Cable">Database connections</MudNavLink>
-            <MudNavLink Href="jobs" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Schedule">Import jobs</MudNavLink>
-            <MudNavLink Href="audit" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.History">Audit log</MudNavLink>
-            <MudDivider Class="my-2" />
-            <MudText Typo="Typo.overline" Class="px-4">Instances</MudText>
-            @foreach (var instance in _instances)
+    <MudDrawer @bind-Open="_drawerOpen" ClipMode="DrawerClipMode.Always" Elevation="0" Variant="DrawerVariant.Mini" OpenMiniOnHover="false">
+        <MudNavMenu Class="mt-2">
+            <MudNavLink Href="" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.SpaceDashboard">Dashboard</MudNavLink>
+            <MudNavLink Href="jobs" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Outlined.Schedule">Import jobs</MudNavLink>
+            <MudNavLink Href="connections" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.Cable">Database connections</MudNavLink>
+            <MudNavLink Href="audit" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.History">Audit log</MudNavLink>
+        </MudNavMenu>
+        @if (_drawerOpen)
+        {
+            <div class="nav-heading">
+                <MudText Typo="Typo.overline" Style="flex:1">Instances</MudText>
+                <MudTooltip Text="Manage instances">
+                    <MudIconButton Icon="@Icons.Material.Outlined.Settings" Size="Size.Small" Href="instances" aria-label="Manage instances" />
+                </MudTooltip>
+            </div>
+            @foreach (var (instance, online) in _instances)
             {
-                <MudNavLink Href="@($"i/{Uri.EscapeDataString(instance.Name)}")" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Storage">@instance.Name</MudNavLink>
+                <NavLink class="instance-link" ActiveClass="active" Match="NavLinkMatch.Prefix" href="@($"i/{Uri.EscapeDataString(instance.Name)}")" title="@instance.Url">
+                    <span class="@(online is null ? "dot" : online.Value ? "dot on" : "dot off")"></span>
+                    <span>@instance.Name</span>
+                </NavLink>
             }
             @if (_instances.Count == 0)
             {
-                <MudText Typo="Typo.caption" Class="px-4">No instances yet</MudText>
+                <MudLink Href="instances" Typo="Typo.caption" Class="px-5">Add an instance</MudLink>
             }
-        </MudNavMenu>
+        }
+        else
+        {
+            <MudNavMenu>
+                <MudNavLink Href="instances" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.Dns">Instances</MudNavLink>
+            </MudNavMenu>
+        }
     </MudDrawer>
 
     <MudMainContent>
-        <MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="py-4">
+        <div style="padding: 20px 28px 48px; max-width: 1760px;">
             @Body
-        </MudContainer>
+        </div>
     </MudMainContent>
 </MudLayout>
 
@@ -64,11 +79,11 @@
 
 @code {
     private MudThemeProvider? _themeProvider;
-    private bool _isDarkMode;
+    private bool _isDarkMode = true;
     private bool _drawerOpen = true;
-    private IReadOnlyList<ServerInstance> _instances = [];
+    private List<(ServerInstance Instance, bool? Online)> _instances = [];
 
-    private readonly MudTheme _theme = new();
+    private readonly MudTheme _theme = AdminTheme.Create();
 
     protected override async Task OnInitializedAsync()
     {
@@ -85,8 +100,19 @@
         }
     }
 
+    /// <summary>Lists the instances at once, the online dots follow when the probes return.</summary>
     private async Task LoadInstancesAsync()
-        => _instances = await Registry.GetAllAsync();
+    {
+        var instances = (await Registry.GetAllAsync()).Select(i => (i, (bool?)null)).ToList();
+        _instances = instances;
+        _ = Task.WhenAll(instances.Select(async (entry, index) =>
+        {
+            var status = await InstanceRegistry.ProbeAsync(Registry.CreateClient(entry.i));
+            if (!ReferenceEquals(_instances, instances)) return;
+            instances[index] = (entry.i, status.Online);
+            await InvokeAsync(StateHasChanged);
+        }));
+    }
 
     private void OnInstancesChanged()
         => InvokeAsync(async () =>
